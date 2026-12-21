@@ -4,7 +4,8 @@
 
 [`src/analytics.py`](../src/analytics.py) computes deterministic metrics from
 [validated incidents](data_loader_design.md). Filter once and reuse the same
-selection for local views and aggregate evidence. Calculations run without
+selection for local views. The aggregate summary helper is available
+separately and is never forwarded to Week 2 chat. Calculations run without
 UI state, network access or an LLM provider.
 
 ## Function-level summary
@@ -32,9 +33,9 @@ flowchart TD
     D --> H["count_by_severity()"]
     D --> I["service_metrics()"]
     D --> J["recurring_incidents()"]
-    D --> K["analytics_summary()"]
+    D -.-> K["Optional local analytics_summary()"]
     E --> L["Dashboard KPIs"]
-    G --> M["Daily trend chart"]
+    G --> M["Dashboard fills missing dates with zeros"]
     H --> N["Severity chart"]
     I --> O["Service metrics"]
     J --> P["Local recurrence evidence and IDs"]
@@ -53,7 +54,7 @@ flowchart TD
         K
     end
 
-    subgraph Future["Future integration"]
+    subgraph Future["Deferred analytics integration"]
         R
         S
     end
@@ -126,7 +127,8 @@ flowchart TD
 ## Accepted limitations
 
 - Creation filters select a cohort. They cannot reconstruct historical backlog.
-  Daily trends omit dates with no selected incidents.
+  The daily trend helper omits dates with no selected incidents. The dashboard
+  fills those dates with zeros when plotting a nonempty selection.
 - Matching is exact and case-sensitive. A repeated symptom cannot establish
   a common cause.
 - The caller supplies snapshot and filter context separately and must approve
@@ -136,7 +138,7 @@ flowchart TD
 
 | ID | Priority | Follow-up |
 | --- | --- | --- |
-| M1 | Medium before LLM integration | Uploaded service names appear as summary keys. Allowlist metrics, approve or pseudonymize labels and bound outbound evidence. |
+| M1 | Medium before analytics AI integration | Uploaded service names appear as summary keys. Allowlist metrics, approve or pseudonymize labels and bound outbound evidence. |
 | M2 | Low | Handle pandas overflow for extreme timestamp spans or mixed precision during MTTR calculation. |
 | M3 | Low | Share recurrence grouping columns and the minimum count across local and summary calculations while keeping IDs local. |
 | M4 | Low | Replace the broad `dict[str, object]` summary annotation with a `TypedDict` or Pydantic model when the evidence schema stabilizes. |

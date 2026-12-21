@@ -4,6 +4,15 @@ OpsPilot AI will help IT operations teams identify recurring failures, compare
 service reliability and understand the unresolved backlog. Analysts should be
 able to trace each finding to the incident records behind it.
 
+## Implementation status
+
+The local dashboard implements FR1–FR5 for analytics. The AI evidence
+portion of FR3 and the analytics-specific AI features in FR6–FR9 remain
+unimplemented. [Week 2 chat](week2_requirements.md) uses synthetic Markdown
+only. Its usage tracking applies to document questions. No dashboard rows,
+aggregate metrics or filters feed that chat. The tables retain the original
+Week 1 targets for comparison.
+
 ## Week 1 functional requirements
 
 | ID | Planned behaviour |
@@ -51,7 +60,7 @@ December 13). The other six are 15 to 60 days old for backlog analysis.
 
 Apply the field rules below to the default file and uploads. The fixed dates,
 counts, severity mix and fictional services above describe only the synthetic
-sample. Week 1 permits only synthetic or approved non-confidential data.
+sample. Use trusted synthetic data only in this prototype.
 CSV validation cannot determine whether data is confidential.
 
 The default snapshot is December 13, 2026. Uploads require a caller-supplied

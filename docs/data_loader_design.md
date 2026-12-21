@@ -62,5 +62,5 @@ flowchart TD
 - The loader reads the whole file into memory and parses it twice.
 - IDs, severity and status use exact comparisons. Timestamps require explicit
   UTC (`Z` or `+00:00`) and seconds, with up to nine fractional digits.
-- Week 1 permits only synthetic or approved non-confidential data. Validation
+- Use trusted synthetic data only in this prototype. Validation
   cannot determine confidentiality or verify the accuracy of incident text.

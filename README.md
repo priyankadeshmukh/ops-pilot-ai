@@ -40,7 +40,9 @@ or private evaluation files.
 
 2. Set `OPENROUTER_API_KEY` privately. Check the three synthetic source folders
    under `data/knowledge_base/` before running ingestion. The following refresh
-   **authorises paid embedding requests** for new or changed text. Inspection
+   **authorises paid embedding requests** for unique text without reusable
+   vectors. Screening checks for credential patterns and embedded CSV records.
+   It cannot certify that a document is safe to share. Inspection
    is local. Private indexes and checkpoints are excluded from Git.
 
    ```bash
@@ -51,8 +53,8 @@ or private evaluation files.
 3. Start Streamlit as above. In **Troubleshooting chat**, select a mode and
    explicitly authorise transmission of synthetic questions, relevant history
    and evidence. Try “Which run held EV-LS-803 and how was recovery proved?”
-   Verification can also send a screened draft. Even BM25-only chat uses
-   paid generation and may use verification. Clear the conversation to reset
+   Verification can also send a screened draft. BM25 skips query embeddings.
+   All modes can incur generation and verification charges. Clear the conversation to reset
    the session history.
 
 The application accounts for provider calls against a local $10 limit shared
@@ -67,10 +69,15 @@ failure recovery and the optional foreground scheduler.
 | Ingestion | Discover runbooks, postmortems and guides dynamically. Parse and validate YAML, screen inputs, repair working copies and split by section. Preserve the original files and provenance. |
 | Index | Reuse compatible embeddings for identical text. Publish one persistent ChromaDB collection and a matching BM25 revision through a verified manifest. |
 | Retrieval | Choose dense, BM25, hybrid reciprocal rank fusion or the default hybrid with evidence checks. Both searches share one revision. At most five passages enter the answer context. |
-| Answer | Resolve evidence IDs into source references, check operational constraints and verify support separately. The app can clarify, withhold an answer or show labelled excerpts. Excerpts do not authorise a change. |
+| Local decisions | The app can return cited incident facts, identify missing ownership, ask for clarification or report insufficient evidence before generation. |
+| Generated answer | Resolve the model’s passage IDs to document and section labels. Screen the draft and check operational constraints. A second GPT-4.1-mini request must confirm support and completeness before release. |
+| Source evidence only | If validation fails, the app can show eligible source passages or withhold the answer. These excerpts may be incomplete and do not authorise a change. |
+
+The **Evidence reviewed** panel shows passages considered for the turn.
+Only the references attached to an answer identify its cited sources.
 
 The [requirements](docs/week2_requirements.md) and [architecture](docs/week2_architecture.md)
-describe the design. The [reviewer reference](docs/knowledge_base_ground_truth.md)
+distinguish implemented behaviour from unmet targets. The [reviewer reference](docs/knowledge_base_ground_truth.md)
 is for offline scoring. Its expected answers are excluded from the indexes and
 model inputs.
 
@@ -102,6 +109,9 @@ live evaluations relied on private checkpoints. The offline tests use
 temporary databases and mocked providers.
 
 ## Explore the dashboard
+
+Select **Incident analytics** to access the dataset selector, upload and
+filters. Switching to chat hides these controls and preserves selections.
 
 1. **Filter the records.** Select an inclusive UTC creation date range, severity,
    service, status or assigned team in the sidebar. Empty category selections

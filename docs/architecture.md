@@ -1,6 +1,6 @@
-# OpsPilot AI architecture
+# OpsPilot AI Week 1 dashboard architecture
 
-## Current data flow
+## Offline data generation
 
 `scripts/generate_data.py` writes `data/incidents.csv` offline. It first
 samples backlog ages by status and severity. Unresolved P1 incidents are
@@ -13,44 +13,35 @@ by severity, limiting each duration to the time left before the cutoff.
 It sorts all reports by creation time before assigning incident IDs.
 
 The [CSV requirements](requirements.md) define the boundary between the
-generator and future application code. Running the application should never
-regenerate the data.
+generator and the dashboard. Running Streamlit does not regenerate data.
 
-## Proposed Week 1 data flow
+## Week 1 data flow
 
 Ingestion uses December 13, 2026 for the default CSV and requires an explicit
 snapshot date for uploads. It includes the entire snapshot day in UTC for
-both creation and resolution. Callers must supply only synthetic or approved
-non-confidential data. CSV validation cannot detect confidential content.
+both creation and resolution. Callers must supply only trusted synthetic data. CSV validation cannot detect confidential content.
 
 ```mermaid
 flowchart TD
-    U[User] -->|Upload, filters, questions| UI[Streamlit UI]
-    CSV[Default incident CSV] --> I[CSV ingestion]
-    UI -->|Uploaded CSV| I
-    I -->|Validation errors| UI
-    I -->|Validated DataFrame| A[Deterministic analytics]
-    UI -->|Filters| A
-    A -->|Filtered records and metrics| UI
-    UI -->|Sanitised question and approved evidence| G[GenAI service]
-    G -->|Bounded request| API[External LLM API]
-    API -->|Response and usage| G
-    G -->|Validated narrative or error| UI
-    UI -->|Dashboard, records and answers| U
+    CSV["Default or uploaded synthetic CSV"] --> Load["Validate schema, snapshot and incident fields"]
+    Load -->|Invalid| Error["Show local validation errors"]
+    Load -->|Valid| Filter["Apply dashboard filters"]
+    Filter --> Metrics["Compute KPIs and charts locally"]
+    Filter --> Records["Inspect recurring groups and incident records"]
 ```
 
-## Proposed project structure
+The analytics sidebar stays mounted when hidden on the chat tab. This
+preserves selections. The [Week 2 architecture](week2_architecture.md)
+describes the independent Markdown chat. No analytics output enters chat.
+
+## Dashboard components
 
 | Path | Responsibility |
 | --- | --- |
-| `app.py` | Streamlit entry point. Select the default file or upload, collect filters and questions, and render charts, records and labelled AI output. |
-| `src/data_loader.py` | Read UTF-8 CSV with pandas. Validate schema, IDs, allowed values and lifecycle rules. Parse ISO 8601 timestamps as UTC and return a DataFrame or row and field errors. |
-| `src/analytics.py` | Filter records and compute KPIs, trends and recurring issues without network calls or UI state. |
-| `src/llm_service.py` | Isolate provider calls, enforce evidence limits, validate responses, handle errors and track usage. |
-| `src/models.py` | Define Pydantic models for structured answers, findings, recommendations and evidence references. |
-| `src/prompts.py` | Hold reusable templates for summaries and Q&A, including instructions for insufficient evidence. |
-| `tests/` | Run automated pytest checks for ingestion, analytics and AI behaviour. |
-| `.env.example` | List environment variable names with empty values and no credentials. |
+| `app.py` | Streamlit navigation, source selection, filters, charts and record inspection. |
+| `src/data_loader.py` | Validate CSV structure, timestamps and incident lifecycle. |
+| `src/analytics.py` | Filter records and compute metrics without network calls or UI state. |
+| `src/demo.css` | Shared typography and analytics sidebar visibility. |
 
 ## Low-level designs
 
@@ -59,7 +50,7 @@ flowchart TD
 
 ## Metric definitions
 
-Use the same filtered set for the dashboard and narrative. Count each ID once
+Use the same filtered set for the dashboard views. Count each ID once
 on its UTC creation date. Count each status separately and count P1 across
 all selected statuses. Backlog is the number of Open and In Progress rows
 in the selected cohort at the dataset snapshot date. A creation-date filter
@@ -72,7 +63,10 @@ Compute mean time to resolution from resolved rows only, averaging
 `resolved_at - created_at` in hours. Display the resolved count alongside
 the mean. If no rows qualify, show the mean as unavailable.
 
-## Week 1 GenAI safeguards
+## Deferred analytics AI safeguards
+
+The following design applies only to a potential future analytics integration
+(FR6–FR9). No such provider calls or function tools run in the dashboard.
 
 - **Access and privacy.** Read the API key from the environment inside the
   service. Keep local credentials out of version control. Sanitise questions
@@ -96,13 +90,8 @@ the mean. If no rows qualify, show the mean as unavailable.
   data. Render local results first. If credentials are missing, the API fails
   or validation fails, show a brief notice and preserve filters and results.
 
-## Testing and later extensions
+## Testing
 
-Use pytest fixtures for malformed CSVs, UTC boundaries, filtered counts,
-recurring issues and MTTR with no resolved rows. Mock LLM responses to test
-valid output, unsupported citations, malformed output, timeouts and usage
-tracking. Check outbound payloads and logs for privacy violations.
-
-- **Week 2 — RAG.** Add retrieval before prompt assembly under the same privacy rules.
-- **Week 3 — Agentic AI.** Reuse validated, allowlisted analytics calls for guided workflows.
-- **Week 4 — Evaluations.** Compare answers with known metrics and expected citations using repeatable test cases.
+Dashboard tests cover CSV validation, UTC boundaries, filtering, recurrence
+and MTTR. See the [README](../README.md) for offline test commands and
+expected results for both synthetic datasets.

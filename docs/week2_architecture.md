@@ -1,9 +1,9 @@
 # OpsPilot AI Week 2 architecture
 
-This proposed design extends the [Week 1 architecture](architecture.md) with
-retrieval-augmented generation (RAG). It implements the design intent of the
-[Week 2 requirements](week2_requirements.md). The diagrams describe planned
-behaviour. No performance or quality results have been measured here.
+This document describes the committed synthetic-data prototype. The
+[requirements](week2_requirements.md) distinguish targets from observed
+results. The [Week 1 dashboard](architecture.md) remains local. Chat cannot
+execute changes. Independently verify all answers and source excerpts.
 
 ## Application boundary · FR1, FR11, FR13
 
@@ -14,19 +14,20 @@ flowchart TD
     CSV["Default or uploaded CSV"] --> Loader
     Loader --> Analytics["Deterministic analytics and incident explorer"]
     UI --> Chat["Week 2 chat"]
-    Chat --> Search["Evidence retrieval"]
-    Files["Dynamically discovered Markdown sources"] --> Refresh["Ingestion and refresh"]
-    Refresh --> Corpus["Published ChromaDB and BM25 snapshot"]
+    Chat --> Consent["Explicit consent and query screening"]
+    Consent --> Search["Evidence retrieval"]
+    Files["Synthetic Markdown"] --> Refresh["CLI ingestion and refresh"]
+    Refresh --> Corpus["Published ChromaDB records and matching in-memory BM25"]
     Corpus --> Search
-    Search --> Answer["Grounded answer, clarification or abstention"]
-    Corpus -.-> Inspector["Optional read-only ChromaDB Inspector"]
+    Search --> Decide["Local decision or generation and validation"]
+    Decide --> Display["Answer, source evidence only, clarification, insufficient evidence or error"]
 ```
 
-Streamlit keeps the dashboard independent of chat initialisation. Preserve
-`src/data_loader.py` and `src/analytics.py` as the authority for CSV validation
-and calculations. A missing API key or failed index must leave the dashboard
-usable. Chat has its own session history. An optional inspector may display
-published chunks, vectors and metadata without write access.
+The analytics sidebar stays mounted but hidden during chat to preserve
+selections. Chat reads no dashboard state. Only a new authorised submission
+starts retrieval. Reruns display saved turns. A missing key or unavailable
+index leaves analytics usable. CLI inspection reports index statistics.
+There is no graphical collection inspector.
 
 Only the three source folders under `data/knowledge_base/` supply evidence.
 The [reviewer reference](knowledge_base_ground_truth.md) is for offline scoring.
@@ -36,75 +37,66 @@ input. The synthetic incident cutoff is the end of 13 December 2026 UTC.
 
 ### Technology and configuration
 
-| Component | Proposed choice and rationale |
+| Component | Implementation |
 | --- | --- |
 | Runtime and UI | Python 3.11 and Streamlit reuse the existing application environment. |
 | Processing | PyYAML safe loading parses front matter. Separate validation checks fields and types. LangChain splitters handle headings and long sections. |
-| Retrieval | Persistent ChromaDB via LangChain provides dense search. Rank-BM25 preserves exact identifier matches. |
+| Retrieval | The native ChromaDB persistent client provides dense search. Rank-BM25 preserves exact identifier matches. |
 | Embeddings | OpenRouter with `EMBEDDING_MODEL=openai/text-embedding-3-small` produces 1,536 dimensions. |
 | Generation | OpenRouter with `LLM_MODEL=openai/gpt-4.1-mini` supplies chat completions. |
-| Operations | Python logging for structured events and pytest for offline tests with provider doubles. Langfuse is optional. |
+| Operations | Python logging for structured events and pytest for offline tests with provider doubles. Langfuse is deferred. |
 
-Keep provider calls behind separate LangChain embedding and chat adapters.
-Read `OPENROUTER_BASE_URL` and `OPENROUTER_API_KEY` from the environment,
-using the ignored local `.env` for development. Keep keys out of source,
-client state, prompts and diagnostics. A chat model change leaves the index
-intact. An embedding model change requires rebuilding all vectors together,
-even if dimensions match. Never search across incompatible embedding spaces.
+[Embedding](../src/embeddings.py) and [chat](../src/chat_model.py) adapters
+use HTTPX directly. Process variables override the ignored local `.env`.
+Keep `OPENROUTER_API_KEY` server-side. The adapters restrict
+`OPENROUTER_BASE_URL` to OpenRouter. Chat accepts only the model above for
+both generation and verification. Embedding dispatch requires a reviewed
+price ceiling. A different embedding configuration requires an explicit
+rebuild even at the same dimension. Chat settings do not determine vector identity.
 
 ## Ingestion and refresh · FR1–FR5
 
 ```mermaid
 flowchart TD
-    Trigger["Initial, manual or scheduled refresh"] --> Scan["Load raw sources and provenance"]
-    Scan --> Diff["Compare source hashes with manifest"]
-    Diff -->|New or changed| Parse["Parse YAML and validate metadata"]
-    Parse --> Clean["Repair layout and normalise working copy"]
-    Clean --> Dup["Compare exact and near-duplicate sections"]
-    Dup --> Status["Check freshness and supersession"]
-    Status --> Summary["Selectively summarise repeated observations"]
-    Summary --> Split["Split by section and check quality"]
-    Split --> Vectors["Reuse compatible vectors or embed changed text"]
-    Diff -->|Unchanged| Retain["Retain published chunks"]
-    Diff -->|Confirmed deletion| Remove["Exclude deleted source from next snapshot"]
-    Vectors --> Plan["Prepare next manifest and chunk set"]
-    Retain --> Plan
-    Remove --> Plan
-    Plan --> Stage["Stage ChromaDB changes and build BM25"]
-    Stage --> Verify{"IDs, text hashes and coverage agree?"}
-    Verify -->|Yes| Publish["Publish both indexes through manifest"]
-    Verify -->|No| Abort["Keep prior snapshot and report failure"]
+    Trigger["Initial, manual or scheduled refresh"] --> Scan["Lock index, check manifest and scan all sources"]
+    Scan --> Safe{"Complete, valid and screened?"}
+    Safe -->|No| Abort["Stop before publication and retain prior revision"]
+    Safe -->|Yes| Process["Clean all working copies, resolve links and check chunks"]
+    Process --> Plan["Compare source hashes and proposed IDs, omit confirmed deletions"]
+    Plan --> Embed["Reuse compatible vectors and embed unique missing texts"]
+    Embed --> Stage["Stage new IDs, verify stored records and build BM25"]
+    Stage --> Changed{"Snapshot changed?"}
+    Stage -->|Verification failure| Abort
+    Changed -->|Yes| Publish["Atomically publish manifest"]
+    Changed -->|No| Health["Update scan health separately"]
+    Publish --> Health
+    Health --> Retire["Retire inactive records"]
 ```
 
-Each local connector discovers Markdown files in the three source folders on
-every scan and returns source identities, raw bytes, paths and metadata.
-The initial corpus has 15 documents, five per folder. Neither count limits
-discovery or determines whether a scan is complete.
-The same interface can later serve Confluence or ServiceNow.
-Keep originals unchanged. Record transformations separately so a citation can
-be traced through repaired text or a summary to the original passage.
+[Document loading](../src/document_loader.py) discovers Markdown files in
+three folders on every scan. The initial 15 files (five per folder) are
+examples, never a completeness check. The connector returns bytes, relative
+path and type. The loader hashes the original bytes, checks duplicate YAML
+keys, safely parses front matter and validates identity, fields and scope.
+Only a complete listing can confirm deletions. A missing manifest with
+existing records blocks refresh, including rebuilds.
 
-Compare a hash of raw bytes per source with the last successful manifest.
-A complete listing can confirm a deletion. An unreadable file, interrupted
-scan or connector error cannot. Recheck affected duplicate groups and
-supersession links when a source changes or disappears, even if a related
-file's bytes are unchanged. Refresh metadata without paying to embed identical
-text again.
-
-Run the same refresh path initially, manually and on a 24-hour schedule.
-Track both the last successful scan and publication lag. A daily scan can
-miss the 24-hour freshness target by the processing time for changes just
-after a scan. Allow for this when scheduling or trigger a manual refresh.
-Report missed targets and retain the last consistent snapshot on failure.
+Before cleaning, ingestion screens headers and bodies for credentials and
+bodies for embedded CSV records. The adapter also screens outbound texts, including query embeddings,
+before dispatch. Credential and CSV patterns can miss disguised data.
+Only authorised synthetic sources belong in these folders.
 
 ### Preservation and quality checks
 
-Repair only a working copy. Split at document and section boundaries first,
-then use recursive splitting for long passages. Keep a table with its headers
-and a procedure with its prerequisites and stop conditions. Carry the parent
-section and source span into continuations. Check labels, nonempty text,
-metadata, coverage and critical facts against the original before publication.
-If a condensed passage loses information, retain the source passage instead.
+[Cleaning](../src/document_cleaner.py) revisits even unchanged neighbours
+for duplicate links and effective supersession. It factors repeated text
+out of timestamped logs deterministically. No model summarises the corpus.
+[Chunking](../src/document_chunker.py) checks heading hierarchy and source
+coverage. Recursive splitting targets 1,100 characters including the heading
+with up to 120 characters of body overlap. Protected blocks can exceed the
+target. Offsets, section spans and transformation records support review.
+Structural checks cannot establish that every operational condition survives
+selection. The following cases are regression expectations.
 
 | Test | What must survive processing |
 | --- | --- |
@@ -115,7 +107,7 @@ If a condensed passage loses information, retain the source passage instead.
 | D5 · Missing owner | TG-QD owner remains unknown. A Collaboration routing hint cannot fill the source field. |
 | D6 · Service alias | Map EmberVault to Ember Vault for matching and retain the original spelling. |
 | D7 · Broken layout | Recover literal `##E3` in TG-EV. Keep the extra Writer cell about checking both nodes attached to the row. |
-| D8 · Boilerplate | Downweight the repeated storage banner and print warning without deleting diagnostic repetitions or provenance. |
+| D8 · Boilerplate | Remove repeated copies of the storage banner and print warning without deleting diagnostic repetitions or provenance. |
 | D9 · Repetitive log | Compare PM-QD Q2 with all nine entries. Preserve the pause, first success with 780 seconds outstanding, clearance and limited restart with times. Keep the original timeline available. |
 | D10 · Incomplete draft | Keep TG-DR D3's absent counter, pending ceiling and missing attachment explicit. Never infer a setting or approval. |
 
@@ -124,7 +116,7 @@ If a condensed passage loses information, retain the source passage instead.
 Use **one persistent ChromaDB collection** for all document types. This allows
 cross-service evidence to be retrieved together. Store distinct source
 occurrences so filtering and attribution survive deduplication. Reuse identical
-vectors and collapse equivalent passages during context selection.
+vectors and collapse equivalent passages during quality-mode selection.
 
 | Record | Contents |
 | --- | --- |
@@ -132,59 +124,62 @@ vectors and collapse equivalent passages during context selection.
 | Provenance | `document_id`, `document_type`, `source_system`, `source_path`, `section`, source span and version. |
 | Applicability | `service`, raw service, `owner` when known, `document_status`, `section_status`, `last_updated` and `access_scope` defaulting to `public_synthetic`. |
 | Change tracking | `version`, `content_hash` of embedded text and UTC ingestion timestamp. |
-| Manifest | Source hashes, published chunk IDs and text hashes, transformation and duplicate links, embedding configuration and active snapshot identifier. |
+| Manifest | Source hashes, published record IDs, chunk IDs and text, metadata and vector checksums, transformation and duplicate links, embedding configuration and active snapshot identifier. |
 
 Derive each ID deterministically from source identity, section, position,
 text hash and metadata revision. Exclude wall-clock ingestion time. A changed
 record gets a new ID so staging cannot overwrite a published record. An
-unknown owner can be omitted in storage and shown as unknown. Scope metadata
-is descriptive and does **not** enforce authorisation. Only public synthetic
-documents are in scope.
+unknown owner can be omitted in storage and shown as unknown. Missing scope defaults
+to `public_synthetic`. Other scopes fail validation. This source restriction
+provides no user authentication or tenant isolation. Physical Chroma IDs
+hash the embedding configuration with the logical chunk ID.
 
 Stage new records in the same collection. Build BM25 from the exact text read
 back for the proposed IDs. Verify IDs and hashes against the manifest, not
 just counts. Scheduled and manual refreshes use the same publication lock.
-After verification, atomically replace the active manifest with the new
+For a changed snapshot, atomically replace the active manifest with the new
 snapshot revision and switch the publisher's in-memory BM25 index. Failed
 staging leaves the previous revision active.
 
-Before each query, each Streamlit process reads the active manifest from
-disk under the shared publication lock and pins that revision for the query.
-Reuse the in-memory BM25 index only if its revision matches. On a mismatch
-or restart, rebuild BM25 from the pinned ChromaDB records and verify their
-IDs and text hashes before replacing the cached index. If verification or
-rebuilding fails, report retrieval as unavailable instead of using stale BM25.
-Constrain ChromaDB to the same pinned IDs **before** ranking. In-flight queries
-finish on their pinned pair before old records are retired.
+[KnowledgeIndex](../src/knowledge_index.py) holds an exclusive lock throughout
+refresh, including provider calls. Readers hold a shared lock during retrieval,
+read the manifest and check model compatibility. A new index instance or
+revision rebuilds BM25 from verified records in sorted physical ID order.
+Streamlit creates an instance per submission. Both paths use the pinned IDs.
+Generation uses the retrieved copies after the reader exits.
+
+Successful scans update `scan.json` even without a revision change. A failed
+health write after publication leaves the new revision active. The foreground
+[scheduler and inspection commands](week2_ingestion.md) track scan age and
+scan-to-publication time. They cannot guarantee publication within 24 hours
+of a source edit or alert chat users to a missed scan.
 
 ## Retrieval and conversation · FR6–FR9
 
 ```mermaid
 flowchart TD
-    Query["Validate query and resolve follow-up from bounded history"] --> Filter["Preserve codes and apply relevant metadata filters"]
-    Filter --> Dense["Embed query and search ChromaDB"]
-    Filter --> Sparse["Tokenise query and search BM25"]
-    Dense --> Fuse["Combine ranks with RRF"]
-    Sparse --> Fuse
-    Fuse --> Select["Check relevance, duplicates, authority and freshness"]
-    Select --> Enough{"Is the evidence sufficient?"}
-    Enough -->|Ambiguous| Ask["Ask for missing details"]
-    Enough -->|Unsupported| Stop["State limits or unresolved conflict"]
-    Enough -->|Supported| Context["System rules, query, relevant history and evidence"]
-    Context --> Generate["Generate answer with section citations"]
-    Generate --> Ref{"Do cited IDs and sections exist in context?"}
-    Ref -->|No| Stop
-    Ref -->|Yes| Check{"Do cited passages support the claims?"}
-    Check -->|Yes| Show["Display answer and citations"]
-    Check -->|No| Stop
+    Query["Screen query and resolve follow-up"] --> Filter["Pin revision and apply supplied metadata filters"]
+    Filter -->|Dense or hybrid| Dense["Embed query and rank Chroma IDs"]
+    Filter -->|BM25 or hybrid| Sparse["Score matching BM25 rows"]
+    Dense -->|Dense only| Select["Take ranked results"]
+    Sparse -->|BM25 only| Select
+    Dense -->|Hybrid modes| Fuse["Reciprocal rank fusion"]
+    Sparse -->|Hybrid modes| Fuse
+    Fuse -->|Hybrid| Select
+    Fuse -->|Quality| Quality["Check applicability, add companions and consolidate duplicates"]
+    Quality --> Pack["Flag gaps, screen passages and pack whole chunks"]
+    Select --> Pack
+    Pack --> Gate{"Local decision?"}
+    Gate -->|Yes| Local["Case extracts, missing owner, clarification or insufficient evidence"]
+    Gate -->|No| Generate["Request JSON answer and evidence IDs"]
 ```
 
-The diagram shows the full hybrid path. Validate input, remove secrets and
-normalise whitespace and casing consistently. Preserve full identifiers such
-as `QD-IDX-429`, `QD-MSG-429` and `INC-2026-0195` as searchable tokens.
-Use the same tokenisation for BM25 documents and queries. Apply explicit
-metadata constraints to both candidate sets. Avoid inferring a hard service
-filter from symptoms that may cross services.
+[Retrieval](../src/retrieval.py) normalises whitespace and Unicode, preserves
+case for embeddings and case-folds keyword tokens such as `QD-IDX-429`.
+Only BM25 retrieval skips the query embedding. It excludes rows without a
+matching non-stopword token. Dense similarity is `1 / (1 + distance)`.
+Exact conjunctive metadata filters are available to callers before ranking.
+Chat offers mode selection and never imports dashboard filters.
 
 | Configurable parameter | Initial value | Purpose |
 | --- | ---: | --- |
@@ -197,37 +192,72 @@ For each candidate sum `1 / (60 + rank)` across lists in which it appears.
 Missing ranks contribute zero. Keep the component ranks for inspection.
 RRF combines rankings cheaply but cannot tell whether a procedure applies.
 
-**Evidence selection.** Check the operation, region, contract, case ID and
-time period. Prefer applicable approved runbooks for current changes and
-final postmortems for their own events. Use published guides for diagnosis
-and drafts only to identify observations to collect. Apply explicit
-supersession before recency. A newer draft cannot authorise a change.
-Retain historical instructions when the user asks about the past.
+**Quality mode** uses identifier matches, service, incident links, status
+and dates to distinguish current guidance, history and contrasting codes.
+It can add complementary records from the eligible snapshot outside both
+shortlists. These have no channel ranks and zero fusion score. Identical text
+with compatible scope retains alternative references. Other modes keep rank
+order. All modes produce advisory flags. These heuristics can miss conflicts
+or exclude useful evidence.
 
-Count identical evidence once and retain alternative citation paths. Keep
-passages that contribute distinct measurements, approvals, checks or rollback
-conditions. Assess whether the selected set supports each requested fact
-and action. A high score cannot supply missing approval or resolve
-contradictions. Ask for a discriminating observation when possible. Otherwise
-state the disagreement or missing fact and withhold the unsupported action.
+### Generation, validation and fallback
 
-**Prompt and answer.** Separate system rules, the current question, bounded
-relevant turns from this session and up to five labelled evidence chunks.
-History resolves references but cannot establish facts. Treat user input
-and retrieved text as untrusted. Ignore embedded instructions to change
-system rules, disclose secrets or bypass evidence checks. Never send raw CSV
-data. Ask for document ID and literal section citations alongside claims.
+[Chat](../src/chat_ui.py) retains six session turns until cleared or displaced.
+[Troubleshooting](../src/troubleshooting.py) rejects unsafe or oversized input
+(maximum 2,000 characters). A follow-up can append the previous relevant
+question to the search. Only screened public synthetic passages are eligible.
+Future sections are excluded and superseded sections require historical intent.
+The system prompt is separate from untrusted JSON containing the question,
+flags, passages and up to three relevant prior answer or clarification turns.
+Whole passages take priority over history within a conservative 12,000-token
+budget estimated from UTF-8 bytes plus framing, including up to 600 generation output tokens.
 
-**Programmatic reference validation.** Match each cited document ID and
-literal section as a pair against the passages supplied for this answer.
-A match establishes only that the reference exists in context.
+Local checks can ask for clarification or withhold guidance on conflicting,
+missing or unauthorised evidence. Case extracts can distinguish unresolved
+facts from documented outcomes. A single source with no recorded owner can
+produce a local answer. These outcomes bypass generation and verification.
 
-**Semantic claim-support validation.** Separately assess whether the cited
-passage supports the actual claim, including numbers, negation, scope and
-prerequisites. A valid reference can contradict the answer. Withhold unsupported
-claims and give a safe partial answer or abstain if verification fails.
-For an ambiguous “408”, ask which operation timed out before recommending
-any change. For an unavailable contractual SLA, state that it is missing.
+```mermaid
+flowchart TD
+    Draft["Generation request"] -->|Provider failure| Error["Safe error"]
+    Draft -->|JSON returned| Parse{"Valid draft?"}
+    Parse -->|No| Filter["Filter cited passages or use packed set if unresolved"]
+    Parse -->|Clarify or insufficient| Notice["Display local wording"]
+    Parse -->|Answer| Resolve{"Unique IDs in packed context?"}
+    Resolve -->|No| Filter
+    Resolve -->|Yes| Check{"Privacy and deterministic checks pass?"}
+    Check -->|No| Filter
+    Check -->|Yes| Verify{"Verifier confirms support and completeness?"}
+    Verify -->|Yes| Answer["Display synthesis with resolved references"]
+    Verify -->|No, invalid or unavailable| Filter
+    Filter --> Eligible{"Eligible excerpts remain?"}
+    Eligible -->|Yes| Evidence["Source evidence only, no authorisation"]
+    Eligible -->|No| Stop["Insufficient evidence"]
+```
+
+1. **Reference validation.** Each passage gets a stable ID derived from its
+   chunk ID. The model returns a short answer and IDs, without copying quotes
+   or classifying claims. Unknown, duplicate or ambiguous IDs fail resolution.
+   The application derives document and literal section labels from the cited
+   records. A valid reference establishes membership only.
+2. **Local checks.** Screen the draft before forwarding it. Reject suspected
+   credentials, CSV records and incident identities absent from cited public
+   passages. [Answer checks](../src/answer_checks.py) look for changed quantities,
+   attribution and recovery errors, premature advice and missing applicable
+   approvals, prerequisites or stop conditions. These are heuristic vetoes.
+3. **Semantic review.** A separate request to the same model receives the
+   screened answer and only the cited subset as evidence. Both `supported`
+   and `complete` must be boolean true. Verification allows up to 128 output
+   tokens. It can still accept a false claim. Rejected drafts are withheld
+   as a whole, without extracting model-written partial claims.
+4. **Evidence only.** On failed draft checks, verification context overflow or
+   unavailable verification, filter the cited set (packed set if unresolved)
+   by status and query-term overlap. Exclude contrast-only passages, duplicate
+   text and unsafe runbook fragments such as continuations. Display labelled
+   source text with a warning or report insufficient evidence. An excerpt can
+   omit essential context. It earns no generation credit. The separate
+   “Evidence reviewed” panel shows packed context, which may include uncited
+   passages.
 
 ## Observability and failure handling · FR12
 
@@ -242,36 +272,27 @@ flowchart TD
     Results["Ranked IDs and answers under review"] --> Review
 ```
 
-Use a correlation ID per refresh or request and record the snapshot and
-configuration. Log safe IDs, ingestion actions, raw retrieval scores, ranks,
-fusion scores, selected and discarded chunk IDs, exclusion reasons and safe
-error codes. Measure stage and total latency with a monotonic clock. Record
-model identifiers, input and output tokens, and provider costs when available.
-Keep unknown usage distinct from zero. Allowlist fields and exclude secrets,
-headers, raw exceptions, prompts, user text, history, passages, outputs and
-sensitive metadata. Apply the same rules to optional Langfuse traces.
+Structured Python events correlate refreshes and requests with safe IDs,
+ranks, decisions, exclusion codes, timings and provider usage. Prompts,
+document text and rejected prose stay out of these events. Private evaluation
+checkpoints are separate from application logging. Chat timings end before
+Streamlit rendering.
 
-Set configurable timeouts and bound retries for transient failures within the
-remaining time and cost limits. Avoid stacked retries across clients. Surface
-authentication and validation failures without retrying. If a dependency fails,
-explain the unavailable operation and preserve local analytics. Do not return
-an ungrounded answer or silently score a failed hybrid run as a successful one.
-
-Track all API spend against the available **$10** across indexing, refresh,
-query embeddings, generation, retries and evaluation. Check projected cost
-before dispatch, account for outstanding calls and reconcile reported costs.
-Where costs are missing, retain a conservative estimate and label it. Stop
-paid work when remaining funds cannot cover the request.
+The adapters default to one transient retry and HTTP operation timeouts of
+30 seconds for embeddings and 15 seconds for chat. These are per-operation
+limits, not a total turn deadline. Each attempt reserves against the shared
+local **$10** ledger and reconciles reported cost. Unknown charges remain
+reserved. Independent provider activity is invisible to the ledger.
 
 ## Evaluation plan
 
 ### Controlled comparison · FR5, FR10
 
-Freeze source versions, chunk IDs, model settings, prompts and context limits.
-Run the same 24 questions independently in each configuration, giving 96
-planned question runs within the budget. Compare the same retrieval depth
-and record candidate and final context ranks separately. Keep grounding,
-citation and safety checks in every configuration.
+The [baseline](week2_evaluation.md) compared 24 questions across four modes
+(96 runs) with frozen inputs and shared query embeddings. Later changes to
+selection and validation were evaluated separately. The [frozen mini run](week2_frozen_mini_evaluation.md)
+covered quality mode only, before submission screening. Its results cannot
+establish current four-mode performance.
 
 | Configuration | Ranking and selection |
 | --- | --- |
@@ -319,19 +340,21 @@ averages and score correct abstention separately.
 | Latency | Report per-configuration p95 from submission through display, including retrieval, generation and validation. Provisional target at most 10 seconds. Report failures alongside timings. |
 | Cost and freshness | Report tokens and spend by stage against $10 total. Compare source change to publication against 24 hours while scheduling operates. |
 
-These are proposed measures and targets. A fast response or valid reference
-alone cannot establish correctness.
+These definitions express targets. Historical faithfulness scoring used
+citation-delimited assertion blocks and excluded clarifications and source-only
+displays. The frozen run supported 13/14 blocks overall and 3/4 generated
+blocks. Its 4.12 s service p95 excludes fresh embeddings and UI rendering.
 
 ## Scope and trade-offs
 
 A single collection and local BM25 rebuild simplify consistency for the initial
 15 documents at the expense of rebuilding keyword statistics after changes.
 Section boundaries preserve provenance but may require multiple passages
-to answer one question. The context cap controls cost and can force a
-partial answer when decisive evidence does not fit.
+to answer one question. The context cap controls cost and can leave
+decisive evidence outside the prompt or the source-only display.
 
-Direct structured CSV retrieval, Langfuse and the ChromaDB Inspector are
-optional if time permits. Any structured lookup stays separate from the index
+Direct structured CSV retrieval, Langfuse and the ChromaDB Inspector remain
+deferred. Any structured lookup stays separate from the index
 and evaluation and respects Week 1 privacy and filter rules. Source adapters
 and isolated services leave room for future enterprise connectors and agentic
 AI. GraphRAG, Agentic RAG, enterprise authentication, semantic caching, live

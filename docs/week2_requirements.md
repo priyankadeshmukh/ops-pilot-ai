@@ -2,8 +2,19 @@
 
 Week 2 adds document-based question answering to the [Week 1 dashboard](requirements.md).
 An operator should be able to tell what happened in a past incident, which
-procedure applies today and what evidence is still missing. These are proposed
-requirements. The [architecture](week2_architecture.md) describes how to meet them.
+procedure applies today and what evidence is still missing. The requirements below define intended behaviour.
+The [architecture](week2_architecture.md) describes the implementation.
+
+## Delivery status
+
+| Area | Implemented behaviour and remaining gaps |
+| --- | --- |
+| FR1–FR5 | Local Markdown ingestion, deterministic cleaning, chunk checks, vector reuse and revision-pinned retrieval are implemented. Scheduling requires a running foreground process. Inspection reports scan age. Chat has no stale-index warning. |
+| FR6–FR7 | Four modes are available. Only the default quality mode consolidates duplicates and adds complementary passages. Heuristics can still miss relevant evidence or conflicts. |
+| FR8–FR9 | Authorised chat supports local answers, clarification, insufficient evidence and screened generation. Passage IDs resolve locally. Separate model review checks support and completeness but can accept incorrect claims. A labelled evidence-only response may be incomplete and earns no answer credit. |
+| FR10 | The [baseline](week2_evaluation.md) covered all four modes. The [frozen evaluation](week2_frozen_mini_evaluation.md) tested quality mode only and preceded the final embedding safeguards. |
+| FR11 | Deferred. CLI inspection provides counts and integrity checks without a graphical inspector. |
+| FR12–FR13 | Structured events and a shared local cost ledger support diagnostics. Service timing excludes rendering. Analytics remains independent of chat and its credentials. |
 
 ## Functional requirements
 
@@ -113,8 +124,12 @@ default incident CSV nor uploads enter the vector or keyword index.
 
 ## Non-functional requirements
 
-These are design targets and constraints. No Week 2 benchmark results are
-claimed. Measurement rules are in the [evaluation plan](week2_architecture.md#evaluation-plan).
+The [evaluation plan](week2_architecture.md#evaluation-plan) defines the targets.
+The frozen run missed the faithfulness target (13/14 supported assertion
+blocks overall, 3/4 generated). Its 4.12 s service p95 excluded fresh query
+embeddings and Streamlit rendering. End-to-end latency and source-change
+freshness remain unverified. The local spending guard covers calls using
+the same ledger only.
 
 | Quality | Target or constraint |
 | --- | --- |
@@ -131,7 +146,7 @@ claimed. Measurement rules are in the [evaluation plan](week2_architecture.md#ev
 ## Scope boundary
 
 Direct structured CSV retrieval, Langfuse integration and the ChromaDB Inspector
-are optional if time permits. CSV retrieval would remain separate from document
+remain deferred. CSV retrieval would remain separate from document
 indexing and the 24-question evaluation. GraphRAG, Agentic RAG, enterprise
 authentication, semantic caching, live enterprise API connectors and advanced
 reranking are outside Week 2.
