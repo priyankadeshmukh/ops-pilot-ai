@@ -1,8 +1,9 @@
-"""Run the OpsPilot incident dashboard with local Streamlit and Plotly views."""
+"""Run the local incident dashboard and separate synthetic troubleshooting chat."""
 
 from datetime import date
 from hashlib import sha256
 from io import BytesIO
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -270,9 +271,8 @@ def show_records(records: pd.DataFrame, source: str) -> None:
                 st.text(f"{field.replace('_', ' ').capitalize()}  ·  {display}")
 
 
-def main() -> None:
-    """Orchestrate one Streamlit rerun from dataset selection to local detail."""
-    st.set_page_config(page_title="OpsPilot AI | Incidents", page_icon=":material/monitoring:", layout="wide")
+def show_dashboard() -> None:
+    """Render Week 1 analytics using only the local dataset and sidebar filters."""
     st.title("OpsPilot AI — Incident Analytics")
     st.caption("Explore incident trends, service workload, recurring failures and operational backlog.")
     try:
@@ -300,6 +300,22 @@ def main() -> None:
         show_trends(records, start, end)
         show_services(records)
     show_records(records, source)
+
+
+def main() -> None:
+    """Keep chat independent of CSV selection and optional provider availability."""
+    st.set_page_config(page_title="OpsPilot AI | Incidents", page_icon=":material/monitoring:", layout="wide")
+    st.html(Path(__file__).with_name("src") / "demo.css")
+    dashboard, chat = st.tabs(
+        ["Incident analytics", "Troubleshooting chat"], key="ops_navigation"
+    )
+    # Render chat first so an unfinished upload's st.stop() only affects analytics.
+    with chat:
+        from src.chat_ui import show_chat
+
+        show_chat()
+    with dashboard:
+        show_dashboard()
 
 
 if __name__ == "__main__":

@@ -1,27 +1,105 @@
-# OpsPilot AI — Incident Analytics
+# OpsPilot AI — Incident analytics and troubleshooting
 
-**Week 1 · Data Analysis with Vibe Coding · Path C — Build Your Own Vibe-Coded App**
+**Week 2 · Read-only educational prototype for synthetic data.** Independently
+verify every answer against the source documents before acting. The application
+cannot change operational systems. It can produce incorrect advice, and it
+writes a local knowledge index and API expenditure records.
 
-IT operations teams need to know which services have the most unresolved work,
-how long incidents take to resolve and which failures keep recurring. OpsPilot AI
-turns an incident CSV into an interactive dashboard so analysts can prioritize
-follow-up and trace findings to individual tickets.
+The **Incident analytics** tab runs locally without an API key. The
+**Troubleshooting chat** tab uses retrieval-augmented generation (RAG) over
+synthetic Markdown. Chat does not read the dashboard CSV, uploads or filters.
+Use the demo locally with trusted data only. Review the
+[dependency advisories and operating limits](docs/week2_security.md) before setup.
 
-The Week 1 app runs locally and uses deterministic calculations. It makes no
-LLM calls and requires no API key.
+## Local setup
 
-## Quick start
-
-Use Python 3.11 and [uv](https://docs.astral.sh/uv/) from the project root.
-Install the locked dependencies, then start Streamlit.
+Use Python 3.11 and [uv](https://docs.astral.sh/uv/) from the project root
+on macOS or Linux. Week 2 uses POSIX file locks. Native Windows is unsupported.
+Install the locked dependencies, run the offline suite and start Streamlit.
 
 ```bash
 uv sync --locked
-uv run streamlit run app.py
+uv run --locked python -m pytest -q
+uv run --locked streamlit run app.py --server.address 127.0.0.1
 ```
 
-Open [localhost:8501](http://localhost:8501) or the local URL printed in the
-terminal. To stop the server, press **Ctrl+C** in that terminal.
+Open [localhost:8501](http://localhost:8501). Stop the server with Ctrl+C.
+The dashboard and offline tests do not require OpenRouter, a prebuilt database
+or private evaluation files.
+
+## Enable chat
+
+1. Copy the template only if you have no local configuration. Keep the key
+   in your private environment or the ignored file. Never paste it into chat.
+   The template uses OpenRouter, `openai/text-embedding-3-small` and
+   `openai/gpt-4.1-mini`.
+
+   ```bash
+   if [ ! -e .env ]; then (umask 077 && cp .env.example .env); fi
+   ```
+
+2. Set `OPENROUTER_API_KEY` privately. Check the three synthetic source folders
+   under `data/knowledge_base/` before running ingestion. The following refresh
+   **authorises paid embedding requests** for new or changed text. Inspection
+   is local. Private indexes and checkpoints are excluded from Git.
+
+   ```bash
+   uv run --locked python -m scripts.ingest refresh --retries 0
+   uv run --locked python -m scripts.ingest inspect
+   ```
+
+3. Start Streamlit as above. In **Troubleshooting chat**, select a mode and
+   explicitly authorise transmission of synthetic questions, relevant history
+   and evidence. Try “Which run held EV-LS-803 and how was recovery proved?”
+   Verification can also send a screened draft. Even BM25-only chat uses
+   paid generation and may use verification. Clear the conversation to reset
+   the session history.
+
+The application accounts for provider calls against a local $10 limit shared
+by ingestion and chat. This does not limit independent account use. See
+[ingestion operations](docs/week2_ingestion.md) for incremental refresh,
+failure recovery and the optional foreground scheduler.
+
+## How Week 2 works
+
+| Stage | Behaviour |
+| --- | --- |
+| Ingestion | Discover runbooks, postmortems and guides dynamically. Parse and validate YAML, screen inputs, repair working copies and split by section. Preserve the original files and provenance. |
+| Index | Reuse compatible embeddings for identical text. Publish one persistent ChromaDB collection and a matching BM25 revision through a verified manifest. |
+| Retrieval | Choose dense, BM25, hybrid reciprocal rank fusion or the default hybrid with evidence checks. Both searches share one revision. At most five passages enter the answer context. |
+| Answer | Resolve evidence IDs into source references, check operational constraints and verify support separately. The app can clarify, withhold an answer or show labelled excerpts. Excerpts do not authorise a change. |
+
+The [requirements](docs/week2_requirements.md) and [architecture](docs/week2_architecture.md)
+describe the design. The [reviewer reference](docs/knowledge_base_ground_truth.md)
+is for offline scoring. Its expected answers are excluded from the indexes and
+model inputs.
+
+## Evaluation and limitations
+
+The [frozen GPT-4.1-mini evaluation](docs/week2_frozen_mini_evaluation.md)
+used 24 synthetic questions, cached embeddings and quality-mode retrieval.
+These are historical results from before submission screening. No new live
+evaluation was run for the security changes.
+
+| Measure | Observed |
+| --- | --- |
+| Retrieval | 95.36% recall@5 and 52.17% precision@5 on 23 scorable questions |
+| Strict overall correctness | 6/24, including three local factual answers and two clarifications |
+| Generated answers | Four released, one correct, two partial and one materially wrong |
+| Evidence-only responses | Six complete, seven incomplete and one unhelpful. No generation credit. |
+| Faithfulness | 75% generated, 92.9% combined, below the 95% goal |
+| Service latency and spend | 4.12 s p95 excluding display and fresh embeddings, $0.0150256 in chat calls |
+
+A model described a recommended staged restart as completed. Several safe
+decisions were left to the reader. No tested operational question received
+a fully verified generated decision in that run. A valid citation does not
+establish that a claim is true. Do not use this prototype for production
+decisions, real incidents or unattended changes.
+
+See the [four-mode baseline](docs/week2_evaluation.md) and
+[model comparison](docs/week2_generation_model_comparison.md). Historical
+live evaluations relied on private checkpoints. The offline tests use
+temporary databases and mocked providers.
 
 ## Explore the dashboard
 
@@ -47,7 +125,7 @@ selected UTC day and stays fixed regardless of today's date.
 - **Test upload** — Select **Upload CSV**, choose [incidents_test.csv](data/incidents_test.csv)
   and manually set **Snapshot date (UTC)** to **December 13, 2026**.
 
-Use only synthetic or approved non-confidential data. Uploads must be UTF-8 CSVs
+Use only trusted synthetic data for this prototype. Uploads must be UTF-8 CSVs
 up to 5 MB and follow the [12-column schema](docs/requirements.md#csv-validation).
 Validation reports file or field errors but cannot detect confidential content.
 
@@ -73,50 +151,15 @@ is the resolved share of the selection. MTTR averages elapsed hours for resolved
 incidents only. Select **Open** on the test upload to verify four matching
 incidents and an unavailable MTTR.
 
-## Architecture and project structure
+## Dashboard design and limits
 
-Streamlit passes the selected CSV to the loader. The loader validates records
-and parses UTC timestamps into a pandas DataFrame. The analytics module filters
-it once per selection, and Streamlit uses that same selection for KPI cards,
-Plotly charts and record tables.
-
-| Path | Role |
-| --- | --- |
-| `app.py` | Streamlit entry point, controls and visualizations |
-| `src/data_loader.py` | CSV validation and UTC snapshot rules |
-| `src/analytics.py` | Filtering, metrics and recurring groups |
-| `data/` | Two ready-to-use synthetic CSVs |
-| `scripts/generate_data.py` | Offline generator for the default sample |
-| `tests/` | pytest coverage for ingestion and analytics |
-| `pyproject.toml`, `uv.lock` | Project dependencies and locked versions |
-
-[Architecture](docs/architecture.md) · [Data loader low-level design](docs/data_loader_design.md) · [Analytics low-level design](docs/analytics_design.md)
-
-## Automated tests
-
-Run the ingestion and analytics suites from the project root.
-
-```bash
-uv run python -m pytest -q
-```
-
-The 64 tests cover CSV validation, UTC boundaries, combined filters, KPI accuracy,
-recurrence, empty results and preservation of the original records.
+The [Week 1 architecture](docs/architecture.md), [CSV validation](docs/data_loader_design.md)
+and [analytics design](docs/analytics_design.md) describe the local dashboard.
+Creation-date filters cannot reconstruct historical backlog. Recurrence uses
+exact service and title matches, so a repeated symptom need not share a cause.
 
 ## AI-assisted development
 
-ChatGPT helped turn the operations problem into requirements, design decisions
-and acceptance checks. Codex inspected the repository, implemented each step
-and ran tests. The workflow included code review, Streamlit interaction checks
-and comparisons against the two synthetic datasets.
-
-## Limitations and roadmap
-
-Creation-date filters cannot reconstruct historical backlog. Recurrence uses
-exact service and title matches, so similar wording can split groups and a
-repeated symptom alone cannot establish a common cause.
-
-Plans for later weeks include GenAI summaries and Q&A using approved evidence,
-retrieval-augmented generation (RAG) for relevant documentation, agentic AI
-with restricted read-only tools, and evaluations of answer accuracy and
-citations. These capabilities are outside the submitted application.
+ChatGPT assisted with requirements and design. Codex assisted with implementation,
+testing and review. The evaluation includes assisted judgments against the
+synthetic reference, without independent human adjudication.

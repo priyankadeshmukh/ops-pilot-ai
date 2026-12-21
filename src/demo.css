@@ -1,0 +1,68 @@
+/* Analytics is the first tab. Keep the sidebar mounted on chat so Streamlit
+   retains the selected file, snapshot and filters across switches and reruns. */
+body:has(.st-key-ops_navigation [data-testid="stTab"] ~ [data-testid="stTab"][aria-selected="true"])
+    :is([data-testid="stSidebar"], [data-testid="stExpandSidebarButton"]) {
+    display: none !important;
+}
+
+/* Shared typography. Keep Streamlit's theme and plain-text rendering. */
+[data-testid="stTab"],
+[data-testid="stTab"] p {
+    font-size: clamp(1rem, 2vw, 1.2rem);
+    font-weight: 650;
+}
+
+[data-testid="stHeading"] h1 {
+    font-size: clamp(2rem, 3vw, 2.65rem);
+    line-height: 1.2;
+    font-weight: 750;
+}
+
+[data-testid="stHeading"] h2 {
+    font-size: 1.8rem;
+}
+
+[data-testid="stHeading"] h3 {
+    font-size: 1.5rem;
+    font-weight: 650;
+}
+
+[data-testid="stMarkdown"] p,
+[data-testid="stAlert"] p,
+[data-testid="stText"] > *,
+[data-testid="stChatInput"] textarea {
+    font-size: 1.075rem;
+    line-height: 1.6;
+}
+
+[data-testid="stMarkdownContainer"] p + p {
+    margin-block-start: 0.7em;
+}
+
+[data-testid="stWidgetLabel"] p,
+[data-testid="stMetricLabel"] p,
+[data-testid="stExpander"] summary p,
+[data-testid="stButton"] p {
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+[data-testid="stSidebar"] :is(input, [data-testid="stRadioOption"] p),
+[data-testid="stCheckbox"] p,
+[data-testid="stCaptionContainer"] p {
+    font-size: 1rem;
+    line-height: 1.5;
+}
+
+/* Keep long evidence and identifiers readable inside a narrow chat pane. */
+[data-testid="stChatMessage"] [data-testid="stText"] > * {
+    font-size: 1.125rem;
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+}
+
+[data-testid="stChatMessage"] [data-testid="stCaptionContainer"] p {
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+}
