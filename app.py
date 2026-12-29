@@ -1,4 +1,4 @@
-"""Run the local incident dashboard and separate synthetic troubleshooting chat."""
+"""Run local analytics, synthetic troubleshooting and incident investigation."""
 
 from datetime import date
 from hashlib import sha256
@@ -306,14 +306,18 @@ def main() -> None:
     """Keep chat independent of CSV selection and optional provider availability."""
     st.set_page_config(page_title="OpsPilot AI | Incidents", page_icon=":material/monitoring:", layout="wide")
     st.html(Path(__file__).with_name("src") / "demo.css")
-    dashboard, chat = st.tabs(
-        ["Incident analytics", "Troubleshooting chat"], key="ops_navigation"
+    dashboard, chat, investigation = st.tabs(
+        ["Incident analytics", "Troubleshooting chat", "Incident Investigation"], key="ops_navigation"
     )
-    # Render chat first so an unfinished upload's st.stop() only affects analytics.
+    # Render both independent tabs first so an unfinished upload's st.stop() only affects analytics.
     with chat:
         from src.chat_ui import show_chat
 
         show_chat()
+    with investigation:
+        from src.investigation_ui import show_investigation
+
+        show_investigation()
     with dashboard:
         show_dashboard()
 

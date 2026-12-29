@@ -1,14 +1,17 @@
-# OpsPilot AI — Incident analytics and troubleshooting
+# OpsPilot AI — Incident analytics, troubleshooting and investigation
 
-**Week 2 · Read-only educational prototype for synthetic data.** Independently
+**Week 3 · Local educational prototype for synthetic data.** Independently
 verify every answer against the source documents before acting. The application
 cannot change operational systems. It can produce incorrect advice, and it
-writes a local knowledge index and API expenditure records.
+writes a local knowledge index, expenditure records, investigation checkpoints
+and human-approved simulated tickets.
 
 The **Incident analytics** tab runs locally without an API key. The
 **Troubleshooting chat** tab uses retrieval-augmented generation (RAG) over
 synthetic Markdown. Chat does not read the dashboard CSV, uploads or filters.
-Use the demo locally with trusted data only. Review the
+**Incident Investigation** uses four read-only tools over bundled synthetic
+incidents and knowledge documents. It never reads uploaded data or dashboard
+filters. Use the demo locally with trusted data only. Review the
 [dependency advisories and operating limits](docs/week2_security.md) before setup.
 
 ## Local setup
@@ -27,7 +30,7 @@ Open [localhost:8501](http://localhost:8501). Stop the server with Ctrl+C.
 The dashboard and offline tests do not require OpenRouter, a prebuilt database
 or private evaluation files.
 
-## Enable chat
+## Enable chat and investigation
 
 1. Copy the template only if you have no local configuration. Keep the key
    in your private environment or the ignored file. Never paste it into chat.
@@ -58,9 +61,53 @@ or private evaluation files.
    the session history.
 
 The application accounts for provider calls against a local $10 limit shared
-by ingestion and chat. This does not limit independent account use. See
+by ingestion, chat and investigation. This does not limit independent account use. See
 [ingestion operations](docs/week2_ingestion.md) for incremental refresh,
 failure recovery and the optional foreground scheduler.
+
+## Investigate a synthetic incident
+
+Use the same OpenRouter configuration and published index described above.
+Before a knowledge demo, run `uv run --locked python -m scripts.ingest inspect`.
+Check for `stale: false` and a successful scan in the last 24 hours. If stale
+or unknown, review the sources and use the authorised refresh procedure above.
+A new scan can restore freshness without changing the index revision.
+Open **Incident Investigation**. Check the authorisation box, enter a question
+and select **Start investigation**. A single submission can incur several paid
+model and embedding requests within the [graph limits](docs/week3/week3_architecture.md#defaults-and-trade-offs).
+Opening a tab or checking consent alone sends nothing.
+
+| Suggested demo input | Expected observation |
+| --- | --- |
+| What is the status of the incident? | Ask for the incident ID locally. Renew consent and enter `INC-2026-0001` to resume and confirm Resolved. |
+| What is the status of INC-2026-0001? | Ember Vault, P3, Resolved |
+| How many Ember Vault incidents are in the snapshot? | 29 |
+| Count Ember Vault incidents and find approved snapshot recovery sections in RB-EV. | 29 incidents and approved references from RB-EV E1–E4 when fresh. |
+| Escalate INC-2026-0200 for human review. | Reed Ledger, P1, Open. Review the proposal before deciding whether to create a simulated ticket. |
+
+These are suggested inputs. Tool selection and reference order may vary.
+The two [final live retests](docs/week3/week3_evaluation_and_learnings.md)
+completed in 4.31 s and 7.20 s of active time respectively for clarification
+and combined analytics with retrieval. Together they cost $0.00289768.
+Successful collection does not establish diagnostic or recommendation accuracy.
+See the [requirements](docs/week3/week3_requirements.md),
+[architecture](docs/week3/week3_architecture.md), [tool contracts](docs/week3/week3_tools.md)
+and [runtime prompt](docs/week3/week3_prompts.md).
+
+- Inspect **Findings** and **Investigation trace** for sources, tool status,
+  elapsed time, tokens and charges. Retained tool evidence can be useful even
+  if the investigation did not complete.
+- For clarification, authorise the next step separately, enter the requested
+  detail and select **Continue investigation**.
+- If a proposal appears, review its complete contents. **Approve** creates a
+  simulated local ticket and displays its ID. **Reject** creates none.
+  Neither decision contacts OpenRouter or a real ticketing service.
+- **New investigation** discards the current session view and pending access.
+  It does not delete SQLite records or reverse a ticket. Reloading or losing
+  the browser session can also lose access to a paused investigation.
+
+[Week 3 security and limitations](docs/week3/week3_security.md) describe
+the private local store and trusted single-user session boundary.
 
 ## How Week 2 works
 
@@ -81,7 +128,7 @@ distinguish implemented behaviour from unmet targets. The [reviewer reference](d
 is for offline scoring. Its expected answers are excluded from the indexes and
 model inputs.
 
-## Evaluation and limitations
+## Week 2 evaluation and limitations
 
 The [frozen GPT-4.1-mini evaluation](docs/week2_frozen_mini_evaluation.md)
 used 24 synthetic questions, cached embeddings and quality-mode retrieval.
@@ -111,7 +158,7 @@ temporary databases and mocked providers.
 ## Explore the dashboard
 
 Select **Incident analytics** to access the dataset selector, upload and
-filters. Switching to chat hides these controls and preserves selections.
+filters. Switching to either other tab hides these controls and preserves selections.
 
 1. **Filter the records.** Select an inclusive UTC creation date range, severity,
    service, status or assigned team in the sidebar. Empty category selections
